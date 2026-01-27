@@ -699,6 +699,7 @@ def create_run(req: RunRequest):
         inference_errs = Counter()
         inference_retryable = Counter()
 
+        examples: List[str] = []
         for r in records:
             # schema errors
             for se in r.get("schema_errors", []):
@@ -708,7 +709,7 @@ def create_run(req: RunRequest):
             if pe:
                 parse_errs[pe.split(":")[0]] += 1
 
-            examples = []
+            
 
             if r.get("failure_type") == "inference_error":
                 ie = r.get("inference_error", {})

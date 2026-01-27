@@ -1,0 +1,19 @@
+{
+  "overall": {
+    "num_samples": 3,
+    "num_inference_error": 0,
+    "json_parse_rate": 1.0,
+    "schema_complete_rate": 1.0,
+    "steps_compliance_rate": 1.0,
+    "avg_severity_rule_score": 1.0,
+    "avg_latency_ms": 33650
+  },
+  "quality_only": {
+    "num_quality_samples": 3,
+    "json_parse_rate": 1.0,
+    "schema_complete_rate": 1.0,
+    "steps_compliance_rate": 1.0,
+    "avg_severity_rule_score": 1.0,
+    "avg_latency_ms": 33650
+  }
+}

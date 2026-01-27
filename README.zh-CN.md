@@ -138,10 +138,20 @@ backend/
 ## 🧰 技术栈
 
 * 后端：Python, FastAPI, Pydantic
-* 模型接口：Gemini 多模态 API
+* 模型接口：gemini-3-flash-preview
 * 存储：JSON / JSONL（文件级 checkpoint）
 
 ---
+
+## 🛠️ 快速开始
+
+```
+cd .\backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.app:app --host 127.0.0.1 --port 8000 --reload
+```
 
 ## 🗺️ 后续规划
 
@@ -149,3 +159,4 @@ backend/
 * 🏆 多次运行结果的 Leaderboard 展示
 * 📦 更多评估模态（日志、堆栈信息等）
 * 🔌 模型无关的推理适配层
+
