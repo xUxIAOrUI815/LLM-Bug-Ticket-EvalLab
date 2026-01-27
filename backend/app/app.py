@@ -34,6 +34,10 @@ DEFAULT_RULES_PATH = RULES_DIR / "default_rules.json"
 RUNS_DIR.mkdir(parents=True, exist_ok=True)
 RULES_DIR.mkdir(parents=True, exist_ok=True)
 
+CACHE_DIR = BASE_DIR / "storage"/ "cache"
+CACHE_PATH = CACHE_DIR / "cache.jsonl"
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
 DEFAULT_ALLOWED_ORIGINS = ["http://localhost:5173"]
 
 # =========================
@@ -76,7 +80,8 @@ class RunRequest(BaseModel):
     max_samples: int = Field(50, ge=1, le=500)
     input_types: Optional[List[InputType]] = Field(default=None, description="e.g. ['text','video']; None=all")
     resume: bool = True
-
+    use_cache: bool = True
+    replay_only: bool = False
 class RunSummary(BaseModel):
     run_id: str
     status: str
@@ -94,6 +99,11 @@ class ModelCallResult:
 # Gemini client / provider
 # =========================
 def get_client() -> genai.Client:
+    """
+    获取 Gemini 客户端实例
+    从环境变量中读取API_KEY并初始化Gemini客户端
+    返回初始化后的genai.Client实例
+    """
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("Missing GEMINI_API_KEY in env/.env")
@@ -106,6 +116,12 @@ def wait_until_file_active(
     timeout_s: int = 90,
     poll_s: float = 1.0,
 ):
+    """
+    等待上传文件变成ACTIVATE状态
+    轮询检查Gemini上传文件的状态，直到文件激活/失败/超时
+    返回激活后的文件对象
+    如果文件状态失败或者超时则抛出异常
+    """
     deadline = time.time() + timeout_s
     last_state = None
 
@@ -130,6 +146,10 @@ def wait_until_file_active(
 
 
 def _strip_code_fences(s: str) -> str:
+    """
+    移除文本中的代码块围栏，保留核心内容
+    json文件的格式化
+    """
     s = (s or "").strip()
     # Remove common ```json ... ``` wrappers
     if s.startswith("```"):
@@ -141,6 +161,10 @@ def _strip_code_fences(s: str) -> str:
 
 
 def validate_video_upload(video: UploadFile) -> str:
+    """
+    验证视频上传文件的合法性
+    检查Content-Type和文件扩展名，确保为支持的格式
+    """
     ct = (video.content_type or "").lower()
     filename = (video.filename or "").lower()
     ext = os.path.splitext(filename)[1]
@@ -168,6 +192,10 @@ def validate_video_upload(video: UploadFile) -> str:
 
 def load_prompt(prompt_name: str) -> str:
     """
+    加载指定名称的提示词文件
+    返回提示词文件的文本内容
+    """  
+    """
     prompt_name is filename without extension, e.g. ticket_v1_schema
     """
     path = PROMPTS_DIR / f"{prompt_name}.txt"
@@ -177,21 +205,63 @@ def load_prompt(prompt_name: str) -> str:
 
 
 def list_prompt_names() -> List[str]:
+    """
+    列出所有可用的提示词名称
+    按字母排序的提示词名称列表
+    """
     if not PROMPTS_DIR.exists():
         return []
     return sorted([p.stem for p in PROMPTS_DIR.glob("*.txt")])
 
 
 def list_dataset_versions() -> List[str]:
+    """
+    列出所有可用的数据集版本
+    返回按字母排序的数据集版本列表
+    """
     if not DATASETS_DIR.exists():
         return []
     return sorted([p.name for p in DATASETS_DIR.iterdir() if p.is_dir() and (p / "bugs.jsonl").exists()])
 
 
 def list_models() -> List[str]:
-    # You can later extend to OpenAI/Qwen/etc.
+    """
+    列出支持的模型名称
+    返回模型名称列表
+    """
+    # later extend to OpenAI/Qwen/etc.
     return [os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")]
 
+def make_cache_key(dataset_version: str, sample_id: str, model: str, prompt_name: str) -> str:
+    """
+    生成 cache_key
+    """
+    return f"{dataset_version}:{sample_id}:{model}:{prompt_name}"
+
+def cache_get(cache_key: str) -> Optional[Dict[str, Any]]:
+    if not CACHE_PATH.exists():
+        return None
+    with CACHE_PATH.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if obj.get("cache_key") == cache_key:
+                return obj
+    return None
+
+def cache_put(cache_key: str, payload: Dict[str, Any]) -> None:
+    record = {
+        "cache_key": cache_key,
+        "created_at": datetime.now().isoformat(),
+        **payload,
+    }
+    with CACHE_PATH.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 def gemini_generate(
     client: genai.Client,
@@ -535,11 +605,9 @@ def create_run(req: RunRequest):
     run_dir.mkdir(parents=True, exist_ok=True)
 
     completed_ids: set[str] = set()
-
     resume = bool(getattr(req, "resume", True))
 
     parsed_outputs_path = run_dir / "parsed_outputs.jsonl"
-
     if resume and parsed_outputs_path.exists():
         with parsed_outputs_path.open("r", encoding="utf-8") as f:
             for line in f:
@@ -561,17 +629,38 @@ def create_run(req: RunRequest):
     prompt = load_prompt(req.prompt_name)
     items = load_dataset_items(req.dataset_version)
 
-
     # filter by input_types if provided
     if req.input_types:
         items = [it for it in items if it.get("input_type") in set(req.input_types)]
 
     items = items[: req.max_samples]
 
-    client = get_client()
+    # IMPORTANT:
+    # replay_only 时不应该强制要求 GEMINI_API_KEY，所以 client 延迟创建
+    client = None
+    if not getattr(req, "replay_only", False):
+        client = get_client()
 
     records: List[Dict[str, Any]] = []
     failures: List[Dict[str, Any]] = []
+
+    # helper: try get raw_text from this run's raw_outputs.jsonl
+    def _run_raw_get(sample_id: str) -> Optional[str]:
+        p = run_dir / "raw_outputs.jsonl"
+        if not p.exists():
+            return None
+        with p.open("r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                if obj.get("id") == sample_id:
+                    return obj.get("raw_text")
+        return None
 
     for it in items:
         sample_id = it.get("id")
@@ -579,6 +668,8 @@ def create_run(req: RunRequest):
         gold = it.get("gold") or {}
         meta = it.get("meta") or {}
 
+        if not sample_id:
+            continue
         if resume and sample_id in completed_ids:
             continue
 
@@ -590,45 +681,111 @@ def create_run(req: RunRequest):
             input_data = it.get("_video_abs_path", "")
             input_hint = it.get("input", "")  # hint prompt text
         else:
-            # skip unknown type
             continue
 
-        try:
-            call = gemini_generate(
-                client=client,
-                model=req.model,
-                prompt=prompt,
-                input_type=input_type,
-                input_data=input_data,
-            )
-            raw_text = call.raw_text
-            latency_ms = call.latency_ms
-        except Exception as e:
-            # Treat as inference failure
-            err_text = f"inference_error:{str(e)}"
-            rec = {
-                "id": sample_id,
-                "input_type": input_type,
-                "meta": meta,
-                "gold": gold,
-                "raw_text": "",
-                "parsed": None,
-                "latency_ms": None,
+        # -------------------------
+        # Cache / Replay Strategy
+        # -------------------------
+        cache_key = make_cache_key(req.dataset_version, sample_id, req.model, req.prompt_name)
 
-                # NEW: split fields
-                "inference_error_text": err_text,
-                "parse_error": None,
+        raw_text: Optional[str] = None
+        latency_ms: Optional[int] = None
+        wrote_raw_output = False  # only True when we really call the model
 
-                "schema_errors": [],
-                "steps_ok": False,
-                "severity_score": 0.0,
-                "failure_type": "inference_error",
-                "inference_error": classify_inference_error(err_text),
-            }
-            records.append(rec)
-            failures.append({**rec, "input_preview": (it.get("input", "") or "")[:300]})
-            continue
-        
+        # 1) replay_only: never call the model
+        if getattr(req, "replay_only", False):
+            # (a) try this run's raw outputs (if replay same run)
+            raw_text = _run_raw_get(sample_id)
+
+            # (b) fallback to global cache
+            if raw_text is None:
+                hit = cache_get(cache_key)
+                if hit:
+                    raw_text = hit.get("raw_text")
+                    latency_ms = hit.get("latency_ms")
+                    print(f"[replay-hit:global_cache] {cache_key}")
+                else:
+                    print(f"[replay-miss] {cache_key}")  
+
+            if raw_text is None:
+                # cannot replay this sample
+                rec = {
+                    "id": sample_id,
+                    "input_type": input_type,
+                    "meta": meta,
+                    "gold": gold,
+                    "raw_text": "",
+                    "parsed": None,
+                    "latency_ms": None,
+                    "inference_error_text": "replay_only_missing_cache",
+                    "parse_error": None,
+                    "schema_errors": [],
+                    "steps_ok": False,
+                    "severity_score": 0.0,
+                    "failure_type": "inference_error",
+                    "inference_error": {"type": "replay_only_missing_cache", "code": None, "retryable": False},
+                }
+                records.append(rec)
+                failures.append({**rec, "input_preview": (it.get("input", "") or "")[:300]})
+                # still write parsed_outputs so resume works consistently
+                with (run_dir / "parsed_outputs.jsonl").open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"id": sample_id, "parsed": None, "parse_error": "replay_only_missing_cache"}, ensure_ascii=False) + "\n")
+                continue
+
+        # 2) normal mode: cache -> model
+        else:
+            if getattr(req, "use_cache", True):
+                hit = cache_get(cache_key)
+                if hit:
+                    raw_text = hit.get("raw_text")
+                    latency_ms = hit.get("latency_ms")
+
+            if raw_text is None:
+                # call model
+                try:
+                    assert client is not None
+                    call = gemini_generate(
+                        client=client,
+                        model=req.model,
+                        prompt=prompt,
+                        input_type=input_type,
+                        input_data=input_data,
+                    )
+                    raw_text = call.raw_text
+                    latency_ms = call.latency_ms
+                    wrote_raw_output = True
+
+                    if getattr(req, "use_cache", True):
+                        cache_put(cache_key, {"raw_text": raw_text, "latency_ms": latency_ms})
+                except Exception as e:
+                    err_text = f"inference_error:{str(e)}"
+                    rec = {
+                        "id": sample_id,
+                        "input_type": input_type,
+                        "meta": meta,
+                        "gold": gold,
+                        "raw_text": "",
+                        "parsed": None,
+                        "latency_ms": None,
+                        "inference_error_text": err_text,
+                        "parse_error": None,
+                        "schema_errors": [],
+                        "steps_ok": False,
+                        "severity_score": 0.0,
+                        "failure_type": "inference_error",
+                        "inference_error": classify_inference_error(err_text),
+                    }
+                    records.append(rec)
+                    failures.append({**rec, "input_preview": (it.get("input", "") or "")[:300]})
+
+                    with (run_dir / "parsed_outputs.jsonl").open("a", encoding="utf-8") as f:
+                        f.write(json.dumps({"id": sample_id, "parsed": None, "parse_error": err_text}, ensure_ascii=False) + "\n")
+                    continue
+
+        # -------------------------
+        # Parse / Validate / Score
+        # -------------------------
+        assert raw_text is not None
         inference_error_text = None
         parsed, parse_err = parse_ticket_json(raw_text)
 
@@ -642,6 +799,7 @@ def create_run(req: RunRequest):
             sev_score = severity_rule_score(input_hint, parsed, gold, rules)
 
         failure_type = classify_failure(inference_error_text, parse_err, schema_errors, steps_ok)
+
         rec = {
             "id": sample_id,
             "input_type": input_type,
@@ -650,11 +808,8 @@ def create_run(req: RunRequest):
             "raw_text": raw_text,
             "parsed": parsed,
             "latency_ms": latency_ms,
-
-            # NEW fields
             "inference_error_text": inference_error_text,
             "parse_error": parse_err,
-
             "schema_errors": schema_errors,
             "steps_ok": steps_ok,
             "severity_score": sev_score,
@@ -677,10 +832,13 @@ def create_run(req: RunRequest):
                 }
             )
 
-        # Write raw outputs incrementally (safer for long runs)
-        with (run_dir / "raw_outputs.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"id": sample_id, "raw_text": raw_text}, ensure_ascii=False) + "\n")
+        # Write raw outputs incrementally
+        # - only write raw_outputs.jsonl if we truly called the model (avoid replay pollution)
+        if wrote_raw_output:
+            with (run_dir / "raw_outputs.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"id": sample_id, "raw_text": raw_text}, ensure_ascii=False) + "\n")
 
+        # Always write parsed outputs (so replay can update parse results after rule changes)
         with (run_dir / "parsed_outputs.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps({"id": sample_id, "parsed": parsed, "parse_error": parse_err}, ensure_ascii=False) + "\n")
 

@@ -4,3 +4,23 @@ venv/
 env/
 .venv/
 .env
+# ===== Runtime artifacts =====
+storage/
+app/storage/
+
+# ===== LLM eval outputs =====
+app/storage/runs/
+app/storage/cache/
+
+# ===== Local config =====
+.env
+.env.*
+run.json
+
+# ===== Python =====
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+.env
