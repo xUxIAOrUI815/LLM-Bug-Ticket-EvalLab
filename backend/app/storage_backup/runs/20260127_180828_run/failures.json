@@ -1,0 +1,34 @@
+[
+  {
+    "id": "bug_vid_001",
+    "input_type": "video",
+    "meta": {
+      "source": "bug-farm",
+      "difficulty": "C0",
+      "trigger": "click",
+      "has_console_hint": false
+    },
+    "gold": {
+      "severity": "high",
+      "tags": [
+        "frontend",
+        "crash"
+      ]
+    },
+    "raw_text": "",
+    "parsed": null,
+    "latency_ms": null,
+    "inference_error_text": "replay_only_missing_cache",
+    "parse_error": null,
+    "schema_errors": [],
+    "steps_ok": false,
+    "severity_score": 0.0,
+    "failure_type": "inference_error",
+    "inference_error": {
+      "type": "replay_only_missing_cache",
+      "code": null,
+      "retryable": false
+    },
+    "input_preview": "请根据该录屏视频生成结构化 Bug 工单 JSON（title/steps/expected/actual/environment/severity/tags/confidence）。重点描述：点击哪个按钮/元素后发生了什么崩溃现象。"
+  }
+]

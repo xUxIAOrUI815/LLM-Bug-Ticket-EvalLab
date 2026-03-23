@@ -1,0 +1,19 @@
+{
+  "failure_type_counts": {
+    "inference_error": 1
+  },
+  "top_schema_errors": [],
+  "top_parse_error_types": [],
+  "inference_error_breakdown": [
+    [
+      "replay_only_missing_cache",
+      1
+    ]
+  ],
+  "inference_retryability": {
+    "non_retryable": 1
+  },
+  "inference_error_examples": [
+    "replay_only_missing_cache: replay_only_missing_cache"
+  ]
+}
