@@ -1,0 +1,41 @@
+Analyze the following bug report and generate a structured bug ticket.
+
+## Bug Description
+{{input_text}}
+
+{% if sample_metadata %}
+## Environment Information
+- OS: {{sample_metadata.os}}
+- Browser: {{sample_metadata.browser}}
+- Version: {{sample_metadata.version}}
+{% endif %}
+
+## Instructions
+1. Carefully analyze the bug description
+2. Extract key information: title, reproduction steps, expected vs actual behavior
+3. Determine the severity based on impact
+4. Generate a structured bug ticket in JSON format
+
+## Output Format
+Please output the bug ticket in the following JSON format:
+```json
+{
+    "title": "Brief bug title (max 100 characters)",
+    "steps": ["Step 1", "Step 2", "Step 3"],
+    "expected": "Expected behavior description",
+    "actual": "Actual behavior description",
+    "severity": "low|medium|high|critical",
+    "environment": {
+        "os": "Operating system if mentioned",
+        "browser": "Browser if mentioned",
+        "version": "Version if mentioned"
+    },
+    "tags": ["relevant", "tags"],
+    "confidence": 0.85
+}
+```
+
+Important:
+- Output ONLY valid JSON, no additional text
+- If information is not provided, use null or empty array
+- Confidence should reflect how complete the bug report is
